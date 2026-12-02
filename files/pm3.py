@@ -37,9 +37,53 @@ import extras  # noqa: E402
 PROMPT = re.compile(r"pm3 -->\s*$")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
+# Honest outcome detection for write/clone/wipe. We read the Proxmark's own words instead of
+# guessing: explicit failure markers lose, explicit success markers win, anything else is
+# "unclear" so the caller re-reads the card to decide.
+_ERR_RE = re.compile(
+    r"(?:^|\s)(?:\[-\]|\[!\])|"
+    r"\b(error|fail(?:ed|ure)?|unknown\s+command|invalid|usage:|not\s+found|"
+    r"no\s+(?:tag|card|known|answer|response)|can'?t|cannot|couldn'?t|timeout|timed\s+out|"
+    r"aborted|denied|missing|no\s+such\s+file|please\s+run|wrong\s+key|auth(?:entication)?\s+fail)\b",
+    re.I)
+_OK_RE = {
+    "clone": re.compile(r"\b(done|written|wrote|cloned|clone\s+ok|success(?:fully)?|verified|verify\s+ok)\b", re.I),
+    "wipe": re.compile(r"\b(done|wiped|cleared|erased|success(?:fully)?|written|wrote|blank)\b", re.I),
+}
+# Dump file the Proxmark saved during a decode/dump — captured so a later clone can write it back.
+_DUMP_FILE_RE = re.compile(r"((?:hf|lf)[-\w]*?-dump\.(?:bin|eml|json)|\S+-dump\.(?:bin|eml|json))", re.I)
+_SAVED_RE = re.compile(r"[Ss]aved?.*?\bto\b.*?(\S+\.(?:bin|eml|json))")
+
 
 def _clean(text):
     return ANSI.sub("", text or "").replace("\r", "")
+
+
+def _first_err_line(out):
+    for ln in (out or "").splitlines():
+        if _ERR_RE.search(ln):
+            return ln.strip()[:200]
+    return ((out or "").strip().splitlines() or [""])[-1][:200]
+
+
+def _judge(out, kind):
+    """Return (ok, reason). ok is True/False/None (None = unclear, caller should verify)."""
+    text = out or ""
+    ok = _OK_RE[kind].search(text)
+    err = _ERR_RE.search(text)
+    if ok and not err:
+        return True, ""
+    if err and not ok:
+        return False, _first_err_line(text)
+    if ok and err:
+        # both appear: trust the failure marker, but keep it unclear so a re-read can overrule.
+        return None, _first_err_line(text)
+    return None, ""
+
+
+def _find_dump_file(out):
+    m = _SAVED_RE.search(out or "") or _DUMP_FILE_RE.search(out or "")
+    return m.group(1) if m else None
 
 
 def _label(entry, fields):
@@ -258,6 +302,7 @@ class PM3:
                 card.setdefault("data", {})["keys_found"] = len(set(keys))
                 card["data"]["dump"] = True
                 card["decoded"] = True
+                self._remember_dump(card, out)
             elif op in ("iclass_dump", "mfu_dump", "iso15_dump", "topaz_dump", "t55xx_dump", "em4x05_dump"):
                 cmd = {
                     "iclass_dump": "hf iclass dump", "mfu_dump": "hf mfu dump",
@@ -267,6 +312,7 @@ class PM3:
                 out = self.run(cmd, timeout=120)
                 card.setdefault("data", {})["dump"] = True
                 card["decoded"] = True
+                self._remember_dump(card, out)
             else:  # info/enum ops (desfire, felica, legic, plus, 14b)
                 cmd = {
                     "mfdes_enum": "hf mfdes enum", "felica_info": "hf felica info",
@@ -286,8 +332,30 @@ class PM3:
             return None
         return catalog.build_cmd("sim", entry, card.get("data", {}))
 
+    # HF cards clone by writing their dumped memory back to a magic/writable blank — which means a
+    # dump file must exist first (produced by Decode/Dump). We build those commands here so we can
+    # inject the captured file and give a clear "dump first" message when it is missing.
+    _HF_CLONE = {
+        "mifare_classic": 'hf mf cload -f "%s"',      # gen1a magic (chinese) load
+        "mifare_ultralight": 'hf mfu restore -f "%s"',
+        "iclass": 'hf iclass restore -f "%s"',
+    }
+    _NEEDS_DUMP = set(_HF_CLONE)
+
+    def _remember_dump(self, card, out):
+        f = _find_dump_file(out)
+        if f:
+            card.setdefault("data", {})["_dump_file"] = f
+            card["data"]["dump_file"] = f
+
     def build_clone(self, card):
-        entry = catalog.CATALOG_BY_KEY.get(card.get("key"))
+        key = card.get("key")
+        if key in self._HF_CLONE:
+            dump = (card.get("data") or {}).get("_dump_file")
+            if not dump:
+                return None   # caller turns this into a clear "run Decode/Dump first" message
+            return self._HF_CLONE[key] % dump
+        entry = catalog.CATALOG_BY_KEY.get(key)
         if not entry:
             return None
         return catalog.build_cmd("clone", entry, card.get("data", {}))
@@ -444,37 +512,57 @@ class PM3:
 
     # ================================================================ write / clone to blank
     def write_card(self, card, verify=True):
+        key = card.get("key")
+        # HF clones need the card's memory dumped to a file first.
+        if key in self._NEEDS_DUMP and not (card.get("data") or {}).get("_dump_file"):
+            raise RuntimeError(
+                "Falta el volcado · dump needed: primero pulsa «Recuperar claves y volcar» "
+                "(Decodificar) sobre esta tarjeta, luego clónala. · run Decode/Dump first, then clone.")
         cmd = self.build_clone(card)
         if not cmd:
             raise RuntimeError("escritura no soportada para · write unsupported for: %s" % card.get("type"))
-        out = self.run(cmd, timeout=60)
-        ok = self.demo or any(w in out.lower() for w in ("done", "written", "verified", "ok"))
-        result = {"ok": bool(ok), "command": cmd,
-                  "output": "demo: escrito · written" if self.demo else out[-2000:]}
-        if ok and verify:
-            if self.demo:
-                result["verified"] = True
-                result["verify_label"] = card.get("label")
-            else:
-                try:
-                    check = self.read(card.get("band", "auto"))
-                    orig = card.get("data", {})
-                    chk = (check or {}).get("data", {})
-                    match = bool(check) and (
-                        (check.get("label") and check.get("label") == card.get("label")) or
-                        (orig.get("uid") and orig.get("uid") == chk.get("uid")) or
-                        (orig.get("id") and orig.get("id") == chk.get("id")))
-                    result["verified"] = bool(match)
-                    result["verify_label"] = (check or {}).get("label")
-                except Exception:  # noqa: BLE001
-                    result["verified"] = None
+        if self.demo:
+            result = {"ok": True, "command": cmd, "output": "demo: escrito · written",
+                      "reason": "", "verified": True, "verify_label": card.get("label")}
+            return result
+        out = self.run(cmd, timeout=90)
+        ok, reason = _judge(out, "clone")
+        result = {"ok": bool(ok), "command": cmd, "output": out[-2000:], "reason": reason}
+        # Verify by reading the freshly-written card back and comparing identity.
+        if verify and ok is not False:
+            try:
+                check = self.read(card.get("band", "auto"))
+                orig = card.get("data", {})
+                chk = (check or {}).get("data", {})
+                def _norm(v):
+                    return re.sub(r"\s+", "", str(v)).upper() if v else ""
+                match = bool(check) and (
+                    (check.get("label") and check.get("label") == card.get("label")) or
+                    (orig.get("uid") and _norm(orig.get("uid")) == _norm(chk.get("uid"))) or
+                    (orig.get("id") and _norm(orig.get("id")) == _norm(chk.get("id"))) or
+                    (orig.get("raw") and _norm(orig.get("raw")) == _norm(chk.get("raw"))))
+                result["verified"] = bool(match)
+                result["verify_label"] = (check or {}).get("label")
+                # An unclear write that reads back identical IS a success; one that doesn't match is a fail.
+                if ok is None:
+                    result["ok"] = bool(match)
+                    if not match and not reason:
+                        result["reason"] = "la tarjeta escrita no coincide al releer · written card didn't match on re-read"
+            except Exception:  # noqa: BLE001
+                result["verified"] = None
+                if ok is None:
+                    result["ok"] = False
+                    result["reason"] = result.get("reason") or "no se pudo releer para verificar · couldn't re-read to verify"
+        elif ok is None:
+            result["ok"] = False
+            result["reason"] = reason or "resultado no confirmado · outcome not confirmed"
         return result
 
     # ================================================================ wipe a physical blank
     _WIPE = {
         "t5577": "lf t55xx wipe",
         "em4305": "lf em 4x05 wipe",
-        "mifare": "hf mf wipe --gen1a",
+        "mifare": "hf mf cwipe",          # gen1a magic (chinese) wipe — NOT `hf mf wipe` (that needs keys)
     }
     _WIPE_LABEL = {
         "t5577": "T5577 (LF blank · blanco LF)",
@@ -488,10 +576,16 @@ class PM3:
         if not cmd:
             raise RuntimeError("tipo de blanco no soportado · unsupported blank: %s" % kind)
         if self.demo:
-            return {"ok": True, "kind": kind, "command": cmd, "output": "demo: tarjeta limpiada · card wiped"}
+            return {"ok": True, "kind": kind, "command": cmd, "reason": "",
+                    "output": "demo: tarjeta limpiada · card wiped"}
         out = self.run(cmd, timeout=90)
-        ok = any(w in out.lower() for w in ("done", "wiped", "success", "ok", "written"))
-        return {"ok": bool(ok), "kind": kind, "command": cmd, "output": out[-2000:]}
+        ok, reason = _judge(out, "wipe")
+        if ok is None:
+            # No clear word either way: treat a clean return (no error markers) as success.
+            ok = not _ERR_RE.search(out or "")
+            if not ok and not reason:
+                reason = _first_err_line(out)
+        return {"ok": bool(ok), "kind": kind, "command": cmd, "reason": reason, "output": out[-2000:]}
 
     @classmethod
     def wipe_kinds(cls):
@@ -615,7 +709,16 @@ class PM3:
             return out
         if c == "hf mf autopwn":
             return ("[+] found keys:\n[+] Sector 0 key A ffffffffffff\n[+] Sector 1 key A a0a1a2a3a4a5\n"
-                    "[+] all keys found\n[+] dumped 1024 bytes\n")
+                    "[+] all keys found\n[+] dumped 1024 bytes\n"
+                    "[+] Saved 1024 bytes to binary file hf-mf-DEMO1234-dump.bin\n"
+                    "[+] Saved to json file hf-mf-DEMO1234-dump.json\n")
+        if c.endswith(" dump") or " dump " in c:
+            band = "hf" if c.startswith("hf") else "lf"
+            return ("demo: %s\n[+] dumped\n[+] Saved to binary file %s-DEMO-dump.bin\n"
+                    % (command, band))
+        if c.startswith("hf mf cload") or c.endswith("restore") or " restore " in c or c.endswith("cwipe") \
+           or c.endswith("wipe") or " wipe " in c or "clone" in c:
+            return "demo: %s\n[+] Done!\n" % command
         return "demo: %s\n" % command
 
 

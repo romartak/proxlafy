@@ -562,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 res = self.app.pm.write_card(card)
             except Exception as e:  # noqa: BLE001
-                return self._send_json({"ok": False, "error": str(e)}, 500)
+                return self._send_json({"ok": False, "error": str(e)}, 400)
             self.app.log.add("Escritura · write: %s" % ("OK" if res["ok"] else "falló · failed"),
                              "ok" if res["ok"] else "err")
             return self._send_json({"ok": res["ok"], "result": res})
@@ -579,7 +579,7 @@ class Handler(BaseHTTPRequestHandler):
                 res = self.app.pm.write_card(card)
             except Exception as e:  # noqa: BLE001
                 self.app.log.add("Clonado falló · clone failed: %s" % e, "err")
-                return self._send_json({"ok": False, "error": str(e)}, 500)
+                return self._send_json({"ok": False, "error": str(e)}, 400)
             self.app.log.add("Clonado · clone: %s" % ("OK" if res["ok"] else "falló · failed"),
                              "ok" if res["ok"] else "err")
             return self._send_json({"ok": res["ok"], "result": res})

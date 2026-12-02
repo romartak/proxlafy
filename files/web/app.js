@@ -539,7 +539,8 @@
         b.onclick = function () {
           if (!confirm(T("wipe_confirm"))) return;
           runBtn(b, T("wiping"), api("/api/wipe", { method: "POST", body: { kind: b.getAttribute("data-wipe") } })).then(function (r) {
-            toast(r.ok ? T("wipe_ok") : ((r.result && (r.result.output || "").slice(-120)) || r.error || T("err_generic")), r.ok ? "ok" : "err");
+            toast(r.ok ? T("wipe_ok") : ((r.result && r.result.reason) || (r.result && (r.result.output || "").slice(-120)) || r.error || T("err_generic")), r.ok ? "ok" : "err");
+            if (state.view === "clone") showCloneResult("wipe_title", r, T("wipe_ok"));
           });
         };
       });
@@ -834,6 +835,7 @@
           var vr = j.result && j.result.verified;
           var msg = !j.ok ? (j.error || T("err_generic")) : (vr === true ? T("verified_ok") : (vr === false ? T("verified_fail") : "OK ✓"));
           toast(msg, (j.ok && vr !== false) ? "ok" : "err");
+          showCloneResult("cl_do_clone", j, "OK");
         });
       };
       acts.appendChild(w);
@@ -858,8 +860,32 @@
     }
     return r;
   }
+  function showCloneResult(titleKey, j, okMsg) {
+    var box = $id("clone-result"); if (!box) return;
+    var res = j.result || {};
+    var ok = !!j.ok;
+    var reason = res.reason || (ok ? "" : (j.error || ""));
+    var cmd = res.command || "";
+    var out = res.output || "";
+    var vr = res.verified;
+    var head = (ok ? "✓ " : "✗ ") + T(titleKey) + (ok ? " · " + okMsg : "");
+    var sub = "";
+    if (ok && vr === true) sub = T("verified_ok");
+    else if (vr === false) sub = T("verified_fail");
+    else if (reason) sub = reason;
+    else if (!ok) sub = j.error || T("err_generic");
+    var h = '<div class="cr-head ' + (ok && vr !== false ? "ok" : "err") + '">' + esc(head) + "</div>";
+    if (sub) h += '<div class="cr-sub">' + esc(sub) + "</div>";
+    var det = "";
+    if (cmd) det += '<div class="cr-cmd">pm3 » ' + esc(cmd) + "</div>";
+    if (out) det += '<pre class="cr-out">' + esc(String(out).trim()) + "</pre>";
+    if (det) h += '<details class="cr-det"><summary>' + T("cl_what_said") + "</summary>" + det + "</details>";
+    box.innerHTML = h; box.hidden = false;
+    box.className = "clone-result " + (ok && vr !== false ? "ok" : "err");
+  }
   function renderClone() {
     var mode = state.cloneMode;
+    var rb = $id("clone-result"); if (rb) { rb.hidden = true; rb.innerHTML = ""; }
     var hint = $id("clone-hint"), title = $id("clone-list-title"), wipeCard = $id("clone-wipe-card"),
         list = $id("clone-list"), empty = $id("clone-empty");
     if (!list) return;

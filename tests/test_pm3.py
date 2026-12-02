@@ -167,6 +167,37 @@ check("copy renames", _dup and _dup.get("name", "").startswith("Puerta"))
 check("library now has 2", len(_lib.list()) == 2)
 check("copy of missing is None", _lib.copy("nope-nope") is None)
 
+# ---- honest outcome detection + wipe/clone hardening -----------------------
+import pm3 as _pm3mod  # noqa: E402
+check("judge clone success", _pm3mod._judge("[+] Done! wrote block", "clone")[0] is True)
+check("judge clone failure", _pm3mod._judge("[-] Error: no card found", "clone")[0] is False)
+check("judge clone unclear", _pm3mod._judge("[=] reading...", "clone")[0] is None)
+check("judge wipe success", _pm3mod._judge("[+] wiped OK", "wipe")[0] is True)
+check("judge failure reason text", bool(_pm3mod._judge("[-] timeout while writing", "clone")[1]))
+check("find dump file json", _pm3mod._find_dump_file("[+] Saved to json file hf-mf-04A32B9C-dump.json") == "hf-mf-04A32B9C-dump.json")
+check("find dump file bin", _pm3mod._find_dump_file("saved 1024 bytes to binary file hf-mf-DEAD-dump.bin") == "hf-mf-DEAD-dump.bin")
+check("find dump file none", _pm3mod._find_dump_file("nothing here") is None)
+
+# wipe commands: mifare magic uses cwipe (not `hf mf wipe`)
+check("mifare wipe uses cwipe", PM3._WIPE["mifare"] == "hf mf cwipe")
+check("t5577 wipe cmd", PM3._WIPE["t5577"] == "lf t55xx wipe")
+
+# HF clone needs a dump file first → clear error, not a silent failure
+pm3live = PM3(demo=False, state_dir="/tmp/proxlafy-test-live")
+mf_card = {"type": "MIFARE Classic", "key": "mifare_classic", "band": "hf", "data": {"uid": "04A32B9C"}}
+check("HF clone without dump → None", pm3live.build_clone(mf_card) is None)
+check("HF write without dump raises dump-needed", raises(lambda: pm3live.write_card(mf_card)))
+mf_card["data"]["_dump_file"] = "hf-mf-04A32B9C-dump.bin"
+check("HF clone with dump builds cload -f", "cload" in (pm3live.build_clone(mf_card) or "") and "hf-mf-04A32B9C-dump.bin" in pm3live.build_clone(mf_card))
+# LF clone still works straight from the ID (no dump needed)
+check("LF clone builds from id", pm3live.build_clone(card) == "lf hid clone -w H10301 --fc 123 --cn 45678")
+
+# demo write/wipe report command + reason keys
+wd = pm.write_card(card)
+check("write result has command", "command" in wd and "reason" in wd)
+ww = pm.wipe("t5577")
+check("wipe result has command+reason", "command" in ww and "reason" in ww and ww["ok"])
+
 # classification accuracy: positive markers, not mere mentions (HID/iCLASS/MIFARE, AWID/T55x7)
 import catalog as _cat
 _cases = [

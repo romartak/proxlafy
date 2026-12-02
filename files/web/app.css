@@ -699,3 +699,15 @@ body { padding-bottom: calc(env(safe-area-inset-bottom) + 94px); }
 .emit-repeat { margin: 2px 2px 2px; }
 .emit-hero .eh-meta { margin-top: 8px; font-size: .78rem; color: var(--hf); font-family: var(--mono); font-weight: 600; }
 .emit-hero .eh-meta .eh-err { color: var(--danger); }
+
+/* ---------- Clone result panel · panel de resultado de clonar/limpiar ---------- */
+.clone-result { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; background: var(--card); }
+.clone-result.ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.clone-result.err { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.clone-result .cr-head { font-weight: 700; }
+.clone-result .cr-head.ok { color: var(--ok); } .clone-result .cr-head.err { color: var(--danger); }
+.clone-result .cr-sub { font-size: .85rem; color: var(--muted); margin-top: 3px; }
+.clone-result .cr-det { margin-top: 8px; }
+.clone-result .cr-det summary { font-size: .8rem; color: var(--muted); cursor: pointer; }
+.clone-result .cr-cmd { font-family: var(--mono); font-size: .76rem; color: var(--accent); margin: 8px 0 4px; word-break: break-all; }
+.clone-result .cr-out { font-family: var(--mono); font-size: .72rem; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; background: var(--bg-2); border-radius: 8px; padding: 8px 10px; margin: 0; }

@@ -2,6 +2,24 @@
 
 All notable changes to Proxlafy. · Cambios importantes de Proxlafy.
 
+## 0.18.0
+
+**Clonar y Limpiar que de verdad funcionan y te dicen qué pasó · Clone & Wipe that actually work and tell you why** (your report)
+
+- **Limpiar MIFARE arreglado**: el comando era incorrecto (`hf mf wipe --gen1a`); ahora usa **`hf mf cwipe`**,
+  que es el que borra una «magic» gen1a a blanco. (`lf t55xx wipe` y `lf em 4x05 wipe` sin cambios.)
+- **Clonar HF arreglado de raíz**: MIFARE/iCLASS/Ultralight se clonan **escribiendo su volcado** a la magic, así
+  que **requieren un volcado antes**. Antes se mandaba `hf mf cload` sin archivo y **siempre fallaba en silencio**.
+  Ahora: al decodificar se **recuerda el archivo de volcado** y el clon lo usa
+  (`hf mf cload -f …`, `hf mfu restore -f …`, `hf iclass restore -f …`); si falta, el panel te dice
+  **exactamente qué hacer** («pulsa Recuperar claves y volcar primero») en vez de fallar sin más.
+- **Resultado honesto, sin adivinar**: clonar/limpiar ahora **leen lo que responde el Proxmark** (marcadores de
+  error vs. éxito) y, si no está claro, **releen la tarjeta para confirmar**. Se acabaron los falsos «OK».
+- **«Ver lo que dijo el Proxmark»**: cada clon/limpieza muestra el **comando exacto** y la **salida real** del
+  Proxmark en un panel plegable, con el motivo del fallo si lo hubo. Para depurar sin SSH.
+- Clone/Wipe fixed (correct `hf mf cwipe`, real HF dump→clone pipeline), honest success/failure read from the
+  Proxmark's own output, and a collapsible "what the Proxmark said" panel. English mirrors the above.
+
 ## 0.17.0
 
 **Clonar / Copiar / Borrar en su propia sección, y emisión repetible · Clone/Copy/Delete tab + repeatable emit** (your report)

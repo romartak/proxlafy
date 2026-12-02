@@ -39,7 +39,9 @@ an automatic WiFi hotspot and self-rollback updates.
   automatically, until you cancel it in the panel.
 - **Clone · Copy · Delete** — a **dedicated tab** with three clear jobs: **Clone** (write a saved card onto the
   right blank — T5577 for LF, magic for HF, verified), **Copy** (duplicate a saved card in the library) and
-  **Delete** (wipe a rewritable physical blank, or remove saved cards).
+  **Delete** (wipe a rewritable physical blank, or remove saved cards). HF cards (MIFARE/iCLASS/Ultralight) clone
+  from their **dump**, so **Recover keys & dump** first; the panel says so if it's missing. Every clone/wipe shows
+  the **real command and output** from the Proxmark, with the **reason** on failure — no fake "OK".
 - **From your phone** — an offline panel over the Pi's own WiFi hotspot; nothing leaves the device.
 
 See **[docs/installation.md](docs/installation.md)** for the full flash-to-first-read guide.

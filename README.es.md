@@ -41,6 +41,9 @@ con hotspot WiFi automático y actualizaciones con auto-rollback.
 - **Clonar · Copiar · Borrar** — una **sección aparte** con tres cosas claras: **Clonar** (escribir una tarjeta
   guardada al blanco correcto: T5577 para LF, magic para HF, con verificación), **Copiar** (duplicar una tarjeta
   guardada en la biblioteca) y **Borrar** (limpiar un blanco físico regrabable, o eliminar tarjetas guardadas).
+  Las HF (MIFARE/iCLASS/Ultralight) se clonan desde su **volcado**, así que primero hay que **Recuperar claves y
+  volcar**; si falta, el panel te lo dice. Cada clon/limpieza muestra **el comando y la salida reales** del
+  Proxmark, y el **motivo** si algo falla — nada de falsos «OK».
 - **Desde el celular** — panel sin internet por el hotspot WiFi de la Pi; nada sale del dispositivo.
 
 Ver **[docs/installation.md](docs/installation.md)** para la guía completa (de grabar la SD a la primera lectura).
