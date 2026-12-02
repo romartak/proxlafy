@@ -152,6 +152,18 @@ class Library:
             return True
         return False
 
+    def copy(self, cid, suffix=" (copia · copy)"):
+        """Duplicate a saved card as a brand-new library entry. Returns the new card, or None."""
+        src = self.get(cid)
+        if not src:
+            return None
+        dup = dict(src)
+        for k in ("id", "created", "updated"):
+            dup.pop(k, None)
+        base = (src.get("name") or src.get("label") or src.get("type") or "").strip()
+        dup["name"] = ((base + suffix) if base else "copy")[:80]
+        return self.save(dup)
+
 
 def _safe_id(cid):
     return re.sub(r"[^A-Za-z0-9_-]", "", str(cid))[:40] or "x"
@@ -485,8 +497,9 @@ class Handler(BaseHTTPRequestHandler):
             if not card or not card.get("key"):
                 return self._send_json({"ok": False, "error": "sin datos · no card data"}, 400)
             seconds = cint(body.get("seconds"), 0)
+            repeat = body.get("repeat", True)
             try:
-                cmd = self.app.pm.start_sim(card, seconds=seconds)
+                cmd = self.app.pm.start_sim(card, seconds=seconds, repeat=bool(repeat))
             except Exception as e:  # noqa: BLE001
                 self.app.log.add("No se pudo emular · emulate failed: %s" % e, "err")
                 return self._send_json({"ok": False, "error": str(e)}, 500)
@@ -553,6 +566,33 @@ class Handler(BaseHTTPRequestHandler):
             self.app.log.add("Escritura · write: %s" % ("OK" if res["ok"] else "falló · failed"),
                              "ok" if res["ok"] else "err")
             return self._send_json({"ok": res["ok"], "result": res})
+
+        if path == "/api/clone":
+            # Clone (write to a physical blank) a saved card (by id) OR an unsaved one (sent in the body).
+            if not self._require("admin"):
+                return
+            card = self.app.lib.get(body["id"]) if body.get("id") else (body.get("card") or {})
+            if not card or not card.get("key"):
+                return self._send_json({"ok": False, "error": "sin datos · no card data"}, 400)
+            self.app.log.add("Clonando a tarjeta física · cloning to blank: %s" % card.get("label"))
+            try:
+                res = self.app.pm.write_card(card)
+            except Exception as e:  # noqa: BLE001
+                self.app.log.add("Clonado falló · clone failed: %s" % e, "err")
+                return self._send_json({"ok": False, "error": str(e)}, 500)
+            self.app.log.add("Clonado · clone: %s" % ("OK" if res["ok"] else "falló · failed"),
+                             "ok" if res["ok"] else "err")
+            return self._send_json({"ok": res["ok"], "result": res})
+
+        m = re.match(r"^/api/cards/([^/]+)/copy$", path)
+        if m:
+            if not self._require("admin"):
+                return
+            dup = self.app.lib.copy(m.group(1))
+            if not dup:
+                return self._send_json({"ok": False, "error": "not found"}, 404)
+            self.app.log.add("Duplicada · duplicated: %s" % (dup.get("name") or dup.get("label")), "ok")
+            return self._send_json({"ok": True, "card": feasibility.enrich(dup)})
 
         if path == "/api/standalone/flash":
             if not self._require("admin"):

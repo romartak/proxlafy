@@ -33,10 +33,14 @@ con hotspot WiFi automático y actualizaciones con auto-rollback.
   Classic `autopwn`, iCLASS, Ultralight), desde la hoja de detalle de la tarjeta.
 - **Capacidades de un vistazo** — cada tarjeta muestra chips: *emulable*, *clonable → a qué blanco*, *cifrada*.
 - **Biblioteca** — guarda cada lectura con nombre y notas; queda en la Pi y sobrevive a las actualizaciones. Búsqueda + filtro LF/HF.
-- **Emular** — tocas una tarjeta y el Proxmark la emula; un banner muestra cuál está activa, se detiene con un toque.
+- **Emitir** — tocas una tarjeta y el Proxmark la emula; un banner muestra cuál está activa, se detiene con un toque.
+  Con **Repetir sin parar** la vuelve a emitir una y otra vez (útil con lectores que necesitan varias presentaciones),
+  y muestra cuántos pulsos lleva. Si un `sim` falla, lo avisa en vez de fingir que emite.
 - **Emulación persistente** — emites una tarjeta, apagas el equipo, y al **reencender vuelve a emitirla sola**
   automáticamente, hasta que la canceles en el panel.
-- **Escribir / clonar** — escribe una credencial guardada al blanco correcto (T5577 para LF, magic para HF).
+- **Clonar · Copiar · Borrar** — una **sección aparte** con tres cosas claras: **Clonar** (escribir una tarjeta
+  guardada al blanco correcto: T5577 para LF, magic para HF, con verificación), **Copiar** (duplicar una tarjeta
+  guardada en la biblioteca) y **Borrar** (limpiar un blanco físico regrabable, o eliminar tarjetas guardadas).
 - **Desde el celular** — panel sin internet por el hotspot WiFi de la Pi; nada sale del dispositivo.
 
 Ver **[docs/installation.md](docs/installation.md)** para la guía completa (de grabar la SD a la primera lectura).

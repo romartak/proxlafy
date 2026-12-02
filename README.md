@@ -32,10 +32,14 @@ an automatic WiFi hotspot and self-rollback updates.
   `autopwn`, iCLASS, Ultralight), right from the card's detail sheet.
 - **Capabilities at a glance** — every card shows chips: *emulable*, *clonable → which blank*, *encrypted*.
 - **Library** — save each read with a name and notes; stored on the Pi, survives updates. Search + LF/HF filter.
-- **Emulate** — tap any card and the Proxmark emulates it; a banner shows what is live, one tap stops it.
+- **Emit** — tap any card and the Proxmark emulates it; a banner shows what is live, one tap stops it.
+  **Repeat non-stop** re-emits it over and over (for readers that need several presentations) and shows the
+  pulse count; a failed `sim` is reported instead of faking a live state.
 - **Persistent emulation** — emit a card, power the kit off, and it **resumes emitting on the next boot**
   automatically, until you cancel it in the panel.
-- **Write / clone** — write a saved credential onto the right blank (T5577 for LF, magic cards for HF).
+- **Clone · Copy · Delete** — a **dedicated tab** with three clear jobs: **Clone** (write a saved card onto the
+  right blank — T5577 for LF, magic for HF, verified), **Copy** (duplicate a saved card in the library) and
+  **Delete** (wipe a rewritable physical blank, or remove saved cards).
 - **From your phone** — an offline panel over the Pi's own WiFi hotspot; nothing leaves the device.
 
 See **[docs/installation.md](docs/installation.md)** for the full flash-to-first-read guide.

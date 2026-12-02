@@ -2,6 +2,24 @@
 
 All notable changes to Proxlafy. · Cambios importantes de Proxlafy.
 
+## 0.17.0
+
+**Clonar / Copiar / Borrar en su propia sección, y emisión repetible · Clone/Copy/Delete tab + repeatable emit** (your report)
+
+- **Nueva pestaña «Clonar»** que junta tres cosas, cada una clara y que **de verdad funciona**:
+  - **Clonar** — escribe una tarjeta guardada sobre un blanco físico (T5577 LF / magic HF) y la **verifica**.
+    Ahora se clona por `POST /api/clone` (acepta una tarjeta guardada por `id` o una suelta en el cuerpo).
+  - **Copiar** — **duplica** una tarjeta guardada en la biblioteca (`POST /api/cards/{id}/copy`); operación de
+    servidor, sin hardware, así que nunca falla.
+  - **Borrar** — limpia un blanco físico regrabable/magic **o** elimina tarjetas guardadas, todo en el mismo sitio.
+  (La barra inferior pasa a 6 pestañas: Leer · Escanear · Emitir · Clonar · Biblioteca · Sistema.)
+- **Emitir arreglado y más potente**:
+  - **Repetir sin parar** (activado por defecto): la emisión se vuelve a disparar una y otra vez para **emitir
+    muchas veces** — pensado para lectores que necesitan varias presentaciones. La portada muestra los pulsos (×N).
+  - **Sin falsos «EMULANDO»**: si un `sim` falla o no arranca, el panel lo detecta (ya no se queda «emitiendo» en
+    vano) y muestra el error; una lectura/consola nunca se bloquea detrás de la emisión.
+- New **Clone tab** (Clone / Copy / Delete), repeatable emission, and honest emit-failure detection. English mirrors the above.
+
 ## 0.16.0
 
 **Redesign · Rediseño** (new GUI)

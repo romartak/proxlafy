@@ -140,6 +140,33 @@ check("timed emit auto-stopped", pm.status()["simulating"] is None)
 wres = pm.write_card(card)
 check("write auto-verified", wres.get("verified") is True)
 
+# ---- repeatable emission (emit many times) ---------------------------------
+pm.stop_sim()
+pm.start_sim(card, repeat=True)
+st = pm.status()
+check("emit reports repeat on", st.get("repeat") is True)
+check("emit counts pulses", st.get("pulses", 0) >= 1)
+check("emit no error", not st.get("sim_error"))
+pm.stop_sim()
+check("pulses reset after stop", pm.status().get("pulses") == 0)
+pm.start_sim(card, repeat=False)
+check("emit repeat off honored", pm.status().get("repeat") is False)
+pm.stop_sim()
+
+# ---- library: copy / duplicate ---------------------------------------------
+import proxlafy_server  # noqa: E402
+_libdir = "/tmp/proxlafy-test-lib"
+shutil.rmtree(_libdir, ignore_errors=True)
+_lib = proxlafy_server.Library(_libdir)
+_saved = _lib.save({"type": "HID Prox", "key": "hid_prox", "band": "lf",
+                    "label": "FC 1 · CN 2", "name": "Puerta", "data": {"fc": "1", "cn": "2"}})
+_dup = _lib.copy(_saved["id"])
+check("copy makes a new entry", _dup and _dup["id"] != _saved["id"])
+check("copy keeps the data", _dup and _dup.get("data", {}).get("cn") == "2")
+check("copy renames", _dup and _dup.get("name", "").startswith("Puerta"))
+check("library now has 2", len(_lib.list()) == 2)
+check("copy of missing is None", _lib.copy("nope-nope") is None)
+
 # classification accuracy: positive markers, not mere mentions (HID/iCLASS/MIFARE, AWID/T55x7)
 import catalog as _cat
 _cases = [

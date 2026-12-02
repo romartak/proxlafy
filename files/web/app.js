@@ -99,9 +99,10 @@
     var items = Array.prototype.slice.call(document.querySelectorAll(".seg-item"));
     items.forEach(function (x, i) { x.classList.toggle("active", x.getAttribute("data-view") === name); if (x.getAttribute("data-view") === name) idx = i; });
     $(".seg-nav").style.setProperty("--active", idx);
-    ["read", "scan", "emit", "library", "system"].forEach(function (v) { $id("view-" + v).hidden = v !== name; });
+    ["read", "scan", "emit", "clone", "library", "system"].forEach(function (v) { $id("view-" + v).hidden = v !== name; });
     if (name === "library") refreshCards();
-    if (name === "emit") { refreshCards().then(renderEmit); loadWipe(); }
+    if (name === "emit") { refreshCards().then(renderEmit); }
+    if (name === "clone") { refreshCards().then(renderClone); }
     if (name === "scan") SESSION.render();
     if (name === "system") { loadStandalone(); loadDevice(); }
   }
@@ -113,6 +114,7 @@
       var s = j.status;
       state.role = s.role; state.authOpen = s.auth_open; state.demo = s.demo;
       state.connected = s.connected; state.sim = s.simulating; state.pending = s.pending_sim;
+      state.pulses = s.pulses; state.repeat = s.repeat; state.simError = s.sim_error;
       if (s.firmware && s.firmware !== "?") $id("version").title = s.firmware;
       if (s.version) { state.version = s.version; $id("version").textContent = "v" + s.version; }
       if (s.role === null && !s.auth_open) { showLogin(); return; }
@@ -120,7 +122,7 @@
       $id("logout").hidden = s.auth_open;
       renderDevice(s); renderSimbar();
       // Re-render the heavier views only when something they show actually changed (saves CPU on the Zero 2 W).
-      var sig = [s.connected, s.simulating && s.simulating.id, s.pending_sim && s.pending_sim.id, s.version, s.count, s.role].join("|");
+      var sig = [s.connected, s.simulating && s.simulating.id, s.pending_sim && s.pending_sim.id, s.version, s.count, s.role, s.pulses, s.repeat, s.sim_error].join("|");
       if (sig !== state._statusSig) {
         state._statusSig = sig;
         renderSystem(s);
@@ -737,7 +739,8 @@
     b.onclick = function () { document.querySelectorAll("#emit-dur-seg .seg-btn").forEach(function (x) { x.classList.remove("active"); }); b.classList.add("active"); state.emitSec = +b.getAttribute("data-sec"); };
   });
   function emitCard(c) {
-    api("/api/emulate", { method: "POST", body: { id: c.id, seconds: state.emitSec || 0 } }).then(function (j) {
+    var rep = $id("emit-repeat") ? $id("emit-repeat").checked : true;
+    api("/api/emulate", { method: "POST", body: { id: c.id, seconds: state.emitSec || 0, repeat: rep } }).then(function (j) {
       if (j.ok) { toast(T("emulate_started") + ": " + (c.name || c.label), "ok"); refreshStatus().then(renderEmit); }
       else toast(j.error || T("err_generic"), "err");
     });
@@ -770,10 +773,18 @@
     var hero = $id("emit-active"), live = state.sim, pend = state.pending, c = live || pend;
     if (c) {
       hero.className = "card emit-hero " + (live ? "live" : "pending");
+      var meta = "";
+      if (live) {
+        var bits = [];
+        if (state.repeat) bits.push("↻ " + T("emit_repeating"));
+        if (state.pulses) bits.push("×" + state.pulses);
+        if (state.simError) bits.push('<span class="eh-err">⚠ ' + esc(state.simError) + "</span>");
+        if (bits.length) meta = '<div class="eh-meta">' + bits.join(" · ") + "</div>";
+      }
       hero.innerHTML = '<div class="eh-kicker">' + (live ? T("emulating") : T("resuming")) + "</div>" +
         '<div class="eh-name">' + esc(c.name || c.label || c.type) + "</div>" +
         '<div class="eh-sub">' + esc((c.type || "") + (c.label ? " · " + c.label : "")) + "</div>" +
-        (live ? '<div class="eh-wave"><i></i><i></i><i></i><i></i><i></i></div>' : "") +
+        (live ? '<div class="eh-wave"><i></i><i></i><i></i><i></i><i></i></div>' : "") + meta +
         '<button class="btn btn-stop" id="emit-stop">' + T("stop") + "</button>";
       $id("emit-stop").onclick = function () { api("/api/emulate/stop", { method: "POST" }).then(function () { state.sim = null; state.pending = null; refreshStatus().then(renderEmit); toast(T("emulate_stopped")); }); };
       renderEmitStd(c);
@@ -788,6 +799,82 @@
     var frag = document.createDocumentFragment();
     emulables.forEach(function (x) { frag.appendChild(emitTag(x)); });
     wrap.appendChild(frag);
+  }
+
+  // ------------------------------------------------ CLONE / COPY / DELETE hub · Clonar / Copiar / Borrar
+  // A dedicated, no-surprises section: pick a card and do ONE clear thing to it.
+  state.cloneMode = "clone";
+  document.querySelectorAll("#clone-mode-seg .seg-btn").forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll("#clone-mode-seg .seg-btn").forEach(function (x) { x.classList.remove("active"); });
+      b.classList.add("active"); state.cloneMode = b.getAttribute("data-cmode"); renderClone();
+    };
+  });
+  function cloneBtn(label, cls) {
+    var b = document.createElement("button");
+    b.className = "btn sm clone-btn" + (cls ? " " + cls : "");
+    b.innerHTML = label; return b;
+  }
+  function cloneRow(c) {
+    var mode = state.cloneMode;
+    var r = document.createElement("div"); r.className = "tag clone-row"; r.setAttribute("data-id", c.id);
+    var caps = c.caps || {};
+    var meta = "";
+    if (mode === "clone" && caps.target) meta = '<span class="ct-target">→ ' + esc((caps.target || "").split("/")[0].trim()) + "</span>";
+    r.innerHTML = '<span class="badge ' + c.band + '">' + c.band.toUpperCase() + "</span>" +
+      '<span class="tag-title"><span class="tag-name">' + esc(c.name || c.type) + "</span>" +
+      '<span class="tag-sub">' + esc(c.type + " · " + (c.label || "")) + "</span></span>" +
+      '<span class="clone-acts">' + meta + "</span>";
+    var acts = r.querySelector(".clone-acts");
+    if (mode === "clone") {
+      var w = cloneBtn("⎘ " + T("cl_do_clone"), "btn-primary");
+      w.onclick = function () {
+        if (!confirm(T("write_confirm"))) return;
+        runBtn(w, T("cloning"), api("/api/clone", { method: "POST", body: { id: c.id } })).then(function (j) {
+          var vr = j.result && j.result.verified;
+          var msg = !j.ok ? (j.error || T("err_generic")) : (vr === true ? T("verified_ok") : (vr === false ? T("verified_fail") : "OK ✓"));
+          toast(msg, (j.ok && vr !== false) ? "ok" : "err");
+        });
+      };
+      acts.appendChild(w);
+    } else if (mode === "copy") {
+      var cp = cloneBtn("⧉ " + T("cl_do_copy"));
+      cp.onclick = function () {
+        runBtn(cp, T("cl_copying"), api("/api/cards/" + c.id + "/copy", { method: "POST" })).then(function (j) {
+          if (j.ok) { toast(T("cl_copied") + ": " + (j.card && j.card.name || ""), "ok"); refreshCards().then(renderClone); }
+          else toast(j.error || T("err_generic"), "err");
+        });
+      };
+      acts.appendChild(cp);
+    } else {
+      var d = cloneBtn("🗑 " + T("del"), "btn-danger");
+      d.onclick = function () {
+        if (!confirm(T("confirm_del"))) return;
+        runBtn(d, "…", api("/api/cards/" + c.id, { method: "DELETE" })).then(function () {
+          toast(T("del") + " ✓", "ok"); refreshCards().then(renderClone);
+        });
+      };
+      acts.appendChild(d);
+    }
+    return r;
+  }
+  function renderClone() {
+    var mode = state.cloneMode;
+    var hint = $id("clone-hint"), title = $id("clone-list-title"), wipeCard = $id("clone-wipe-card"),
+        list = $id("clone-list"), empty = $id("clone-empty");
+    if (!list) return;
+    wipeCard.hidden = mode !== "wipe";
+    if (mode === "wipe") loadWipe();
+    hint.textContent = T("cl_hint_" + mode);
+    title.textContent = T(mode === "copy" ? "cl_copy_lib" : (mode === "wipe" ? "cl_del_lib" : "cl_from_lib"));
+    list.querySelectorAll(".clone-row").forEach(function (n) { n.remove(); });
+    var cards = (state.cards || []).slice();
+    if (mode === "clone") cards = cards.filter(function (c) { return (c.caps || {}).clonable; });
+    empty.hidden = cards.length > 0;
+    empty.textContent = mode === "clone" ? T("cl_none_clonable") : T("lib_empty");
+    var frag = document.createDocumentFragment();
+    cards.forEach(function (c) { frag.appendChild(cloneRow(c)); });
+    list.appendChild(frag);
   }
 
   // ------------------------------------------------ history
@@ -887,7 +974,7 @@
   // ------------------------------------------------ continuous scan (toggle → start/stop)
   if ($id("scan-continuous")) $id("scan-continuous").onchange = function () { if (this.checked) startContinuous(); else stopContinuous(); };
 
-  function renderAll() { renderRead(state.lastRead); if (state.lastScan) renderScan(state.lastScan); renderLibrary(); if (state.standalone) renderStandalone(); if (state.view === "emit") renderEmit(); }
+  function renderAll() { renderRead(state.lastRead); if (state.lastScan) renderScan(state.lastScan); renderLibrary(); if (state.standalone) renderStandalone(); if (state.view === "emit") renderEmit(); if (state.view === "clone") renderClone(); }
 
   // ------------------------------------------------ boot + smart polling
   function boot() { refreshStatus().then(refreshCards).then(refreshLog); }

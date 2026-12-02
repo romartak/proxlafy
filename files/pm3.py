@@ -69,6 +69,13 @@ class PM3:
         self._connected = bool(self.demo)   # cached device presence (updated in the background)
         self._active = None       # card we INTEND to emulate (persisted) · tarjeta que se quiere emular
         self._sim_running = False  # whether the sim command is actually running now
+        self._repeat = True        # keep re-emitting (burst sims) so it emits many times · reemitir en bucle
+        self._pulses = 0           # how many times the sim has been (re)fired this session · pulsos emitidos
+        self._sim_err = ""         # last emit-specific error (surfaced to the panel) · último error de emisión
+        self._stop_emit = threading.Event()
+        self._emit_thread = None
+        self._emit_probe = 3.0     # s: how long we wait to tell a live (blocking) sim from a finished burst
+        self._emit_gap = 0.05      # s: tiny gap between repeated bursts (emit again and again)
         self._version = "Iceman (demo)" if self.demo else "?"
         self._last_err = ""
         self._demo_i = 0
@@ -173,6 +180,10 @@ class PM3:
             raise RuntimeError(str(e))
 
     def run(self, command, timeout=25):
+        # Fast refuse (before taking the lock) so a read/console never blocks behind the
+        # emitter thread while a card is being emulated.
+        if self._sim_running:
+            raise RuntimeError("busy: emulando · emulating")
         with self._lock:
             if self._sim_running:
                 raise RuntimeError("busy: emulando · emulating")
@@ -188,6 +199,7 @@ class PM3:
             "firmware": self._version, "demo": self.demo,
             "simulating": self._active if self._sim_running else None,
             "pending_sim": self._active if (self._active and not self._sim_running) else None,
+            "repeat": self._repeat, "pulses": self._pulses, "sim_error": self._sim_err,
             "error": self._last_err,
         }
 
@@ -280,9 +292,11 @@ class PM3:
             return None
         return catalog.build_cmd("clone", entry, card.get("data", {}))
 
-    def start_sim(self, card, seconds=0):
+    def start_sim(self, card, seconds=0, repeat=True):
         """Set the card as the active emulation (persisted) and begin emulating.
-        seconds > 0 auto-stops after that long (timed emission)."""
+        seconds > 0 auto-stops after that long (timed emission).
+        repeat=True keeps re-firing the sim so the card is emitted again and again
+        (useful for readers that need several presentations) · emitir muchas veces."""
         with self._lock:
             cmd = self.build_sim(card)
             if not cmd:
@@ -290,44 +304,127 @@ class PM3:
             self._active = {"id": card.get("id"), "name": card.get("name"), "label": card.get("label"),
                             "type": card.get("type"), "key": card.get("key"), "band": card.get("band"),
                             "data": card.get("data", {})}
+            self._repeat = bool(repeat)
+            self._pulses = 0
+            self._sim_err = ""
             self._save_active(cmd)
-            self._ensure_sim(cmd)
-            if seconds and seconds > 0:
-                t = threading.Timer(float(seconds), self.stop_sim)
-                t.daemon = True
-                t.start()
-            return cmd
+        self._begin_emit()
+        if seconds and seconds > 0:
+            t = threading.Timer(float(seconds), self.stop_sim)
+            t.daemon = True
+            t.start()
+        return cmd
 
-    def _ensure_sim(self, cmd=None):
-        """Make sure the active card is actually being emulated right now (if the device is available)."""
-        if self._active is None or self._sim_running:
-            return
-        cmd = cmd or self._active.get("_cmd") or self.build_sim(self._active)
-        if not cmd:
+    def _begin_emit(self):
+        """Start (or re-start) the emitter so the active card is actually transmitting."""
+        if self._active is None:
             return
         if self.demo:
-            self._sim_running = True
+            with self._lock:
+                self._sim_running = True
+                if not self._pulses:
+                    self._pulses = 1
             return
-        if not self._device_ready():
-            return  # will retry on the next resume_if_needed()
+        if self._emit_thread is not None and self._emit_thread.is_alive():
+            return
+        self._stop_emit.clear()
+        self._emit_thread = threading.Thread(target=self._emit_loop, daemon=True)
+        self._emit_thread.start()
+
+    def _emit_loop(self):
+        """Keep the active card emitting. A single sim command that BLOCKS means the client is
+        transmitting on its own, so we just leave it running; one that RETURNS was a finite burst,
+        so (when repeat is on) we fire it again and again — that is 'emit many times'."""
+        while not self._stop_emit.is_set():
+            with self._lock:
+                if self._active is None or self._stop_emit.is_set():
+                    break
+                cmd = self._active.get("_cmd") or self.build_sim(self._active)
+                if not cmd:
+                    self._sim_err = "sim no soportada · unsupported"
+                    self._sim_running = False
+                    break
+                state = self._emit_pulse(cmd)
+            if state == "error":
+                with self._lock:
+                    self._sim_running = False
+                break
+            if state == "live":
+                # The client is transmitting continuously; nothing more to do until we stop.
+                with self._lock:
+                    self._sim_running = True
+                break
+            if state == "nodev":
+                # Device not ready (e.g. just after a power cycle); wait briefly and retry.
+                if self._stop_emit.wait(2.0):
+                    break
+                continue
+            # state == "burst": a finite transmission just completed.
+            with self._lock:
+                self._sim_running = True
+            if not self._repeat:
+                break
+            if self._stop_emit.wait(self._emit_gap):   # tiny gap, then emit again
+                break
+
+    def _emit_pulse(self, cmd):
+        """Fire the sim once. Returns 'live' (still blocking = transmitting), 'burst' (returned
+        cleanly), 'error' (the command failed), or 'nodev' (no device). Caller holds the lock."""
+        if not self._spawn() or self._child is None:
+            return "nodev"
         try:
-            self._child.sendline(cmd)   # blocking sim; we do not wait for the prompt
-            self._sim_running = True
+            self._child.sendline(cmd)
         except Exception:  # noqa: BLE001
             self.close()
-            self._sim_running = False
+            self._sim_err = self._last_err or "envío falló · send failed"
+            return "error"
+        try:
+            self._child.expect(PROMPT, timeout=self._emit_probe)
+        except pexpect.TIMEOUT:
+            self._pulses += 1
+            self._sim_err = ""
+            return "live"   # still running = emitting continuously
+        except Exception:  # noqa: BLE001
+            self.close()
+            self._sim_err = "cliente perdido · client lost"
+            return "error"
+        out = _clean(self._child.before)
+        if re.search(r"\b(error|fail(?:ed)?|unknown|invalid|usage|not\s+found|no\s+such)\b", out, re.I):
+            last = [l for l in out.splitlines() if l.strip()]
+            self._sim_err = (last[-1].strip()[:200] if last else "sim falló · sim failed")
+            return "error"
+        self._pulses += 1
+        self._sim_err = ""
+        return "burst"
+
+    def _ensure_sim(self, cmd=None):
+        """Back-compat shim: make sure the active card is emitting (used by older callers/tests)."""
+        if self._active is None or self._sim_running:
+            return
+        self._begin_emit()
 
     def resume_if_needed(self):
         """Called periodically by the server monitor. Re-starts a persisted emulation after a power cycle."""
         with self._lock:
             if self._active is None:
                 return
-            if self._sim_running and not self.demo and (self._child is None or not self._child.isalive()):
+            if self.demo:
+                self._sim_running = True
+                if not self._pulses:
+                    self._pulses = 1
+                return
+            alive = self._emit_thread is not None and self._emit_thread.is_alive()
+            if self._sim_running and (self._child is None or not self._child.isalive()):
                 self._sim_running = False   # the device went away; the sim is not really running
-            if not self._sim_running:
-                self._ensure_sim()
+            need = (not alive) and (not self._sim_running)
+        if need:
+            self._begin_emit()
 
     def stop_sim(self):
+        self._stop_emit.set()
+        t = self._emit_thread
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=6)
         with self._lock:
             was = self._active is not None
             self._active = None
@@ -338,6 +435,8 @@ class PM3:
                 except Exception:  # noqa: BLE001
                     self.close()
             self._sim_running = False
+            self._pulses = 0
+            self._sim_err = ""
             return was
 
     def active(self):
