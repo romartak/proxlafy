@@ -86,6 +86,11 @@ def _find_dump_file(out):
     return m.group(1) if m else None
 
 
+def _norm(v):
+    """Normalize an identifier (strip spaces, upper-case) so re-read comparisons are robust."""
+    return re.sub(r"\s+", "", str(v)).upper() if v else ""
+
+
 def _label(entry, fields):
     if not entry:
         return ""
@@ -522,37 +527,55 @@ class PM3:
         if not cmd:
             raise RuntimeError("escritura no soportada para · write unsupported for: %s" % card.get("type"))
         if self.demo:
-            result = {"ok": True, "command": cmd, "output": "demo: escrito · written",
-                      "reason": "", "verified": True, "verify_label": card.get("label")}
+            secure = bool(catalog.CATALOG_BY_KEY.get(key, {}).get("secure"))
+            result = {"ok": True, "command": cmd, "output": "demo: escrito · written", "reason": "",
+                      "verified": True, "verify_label": card.get("label"),
+                      "verify_scope": "identity" if secure else "full"}
+            if secure:
+                result["note_es"] = ("Se verificó la identidad (UID), no los sectores. En tarjetas cifradas la copia "
+                                     "solo sirve si el volcado tenía TODAS las claves — pruébala en el lector.")
+                result["note_en"] = ("Identity (UID) verified, not the sectors. On encrypted cards the clone only "
+                                     "works if the dump had ALL keys — test it on the real reader.")
             return result
         out = self.run(cmd, timeout=90)
         ok, reason = _judge(out, "clone")
+        secure = bool(catalog.CATALOG_BY_KEY.get(key, {}).get("secure"))
         result = {"ok": bool(ok), "command": cmd, "output": out[-2000:], "reason": reason}
-        # Verify by reading the freshly-written card back and comparing identity.
+        # Verify by reading the freshly-written card back and comparing its STRONG identifier
+        # (raw / id / uid / csn). We don't accept a mere label match — that's how a wrong-format
+        # clone used to read back as "OK" when the reader would actually reject it.
         if verify and ok is not False:
             try:
                 check = self.read(card.get("band", "auto"))
                 orig = card.get("data", {})
                 chk = (check or {}).get("data", {})
-                def _norm(v):
-                    return re.sub(r"\s+", "", str(v)).upper() if v else ""
-                match = bool(check) and (
-                    (check.get("label") and check.get("label") == card.get("label")) or
-                    (orig.get("uid") and _norm(orig.get("uid")) == _norm(chk.get("uid"))) or
-                    (orig.get("id") and _norm(orig.get("id")) == _norm(chk.get("id"))) or
-                    (orig.get("raw") and _norm(orig.get("raw")) == _norm(chk.get("raw"))))
+                strong = [k for k in ("raw", "id", "uid", "csn", "idm") if orig.get(k)]
+                if strong:
+                    match = bool(check) and any(_norm(orig[k]) == _norm(chk.get(k)) for k in strong)
+                    scope = "identity" if secure else "full"
+                else:
+                    match = bool(check) and bool(check.get("label")) and check.get("label") == card.get("label")
+                    scope = "label"
                 result["verified"] = bool(match)
                 result["verify_label"] = (check or {}).get("label")
-                # An unclear write that reads back identical IS a success; one that doesn't match is a fail.
+                result["verify_scope"] = scope
+                if secure and match:
+                    # UID matched, but a reader checks sector data, which depends on a COMPLETE dump.
+                    result["note_es"] = ("Se verificó la identidad (UID), no los sectores. En tarjetas cifradas la "
+                                         "copia solo sirve si el volcado tenía TODAS las claves — pruébala en el lector.")
+                    result["note_en"] = ("Identity (UID) verified, not the sectors. On encrypted cards the clone only "
+                                         "works if the dump had ALL keys — test it on the real reader.")
                 if ok is None:
                     result["ok"] = bool(match)
                     if not match and not reason:
-                        result["reason"] = "la tarjeta escrita no coincide al releer · written card didn't match on re-read"
+                        result["reason"] = ("la tarjeta escrita no coincide al releer · "
+                                            "written card didn't match on re-read")
             except Exception:  # noqa: BLE001
                 result["verified"] = None
                 if ok is None:
                     result["ok"] = False
-                    result["reason"] = result.get("reason") or "no se pudo releer para verificar · couldn't re-read to verify"
+                    result["reason"] = result.get("reason") or \
+                        "no se pudo releer para verificar · couldn't re-read to verify"
         elif ok is None:
             result["ok"] = False
             result["reason"] = reason or "resultado no confirmado · outcome not confirmed"

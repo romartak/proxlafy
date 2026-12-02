@@ -94,7 +94,7 @@ window.I18N = {
     prefs: "Preferencias", expert_mode: "Modo experto (consola y comandos)",
     sys_antlf: "Antena LF", sys_anthf: "Antena HF",
     w_parity: "paridad", w_facility: "sitio", w_card: "tarjeta",
-    verified_ok: "Clon verificado ✓", verified_fail: "No coincide al verificar ⚠",
+    verified_ok: "Clon verificado ✓", verified_fail: "No coincide al verificar ⚠", verified_id: "Identidad (UID) verificada ✓",
     theme_dark: "Tema oscuro", theme_light: "Tema claro",
   },
   en: {
@@ -191,7 +191,7 @@ window.I18N = {
     prefs: "Preferences", expert_mode: "Expert mode (console & commands)",
     sys_antlf: "LF antenna", sys_anthf: "HF antenna",
     w_parity: "parity", w_facility: "facility", w_card: "card",
-    verified_ok: "Clone verified ✓", verified_fail: "Verify mismatch ⚠",
+    verified_ok: "Clone verified ✓", verified_fail: "Verify mismatch ⚠", verified_id: "Identity (UID) verified ✓",
     theme_dark: "Dark theme", theme_light: "Light theme",
   },
 };

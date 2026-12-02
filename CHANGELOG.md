@@ -2,6 +2,22 @@
 
 All notable changes to Proxlafy. · Cambios importantes de Proxlafy.
 
+## 0.19.0
+
+**«Dice OK pero no sirve» — se acabó · "It said OK but doesn't work" — fixed** (your report)
+
+- **HID se clona/emite por su `raw` (bitstream exacto)** cuando está disponible, en vez de reconstruirlo desde
+  FC/CN asumiendo el formato. Reconstruir rompía en silencio cuando la tarjeta no era H10301 (26-bit) — una causa
+  típica de que el lector rechazara la copia aunque el panel dijera «OK». Si no hay `raw`, sigue el camino FC/CN.
+- **Verificación estricta y honesta**: al clonar, el panel **relee la tarjeta y exige que el identificador fuerte
+  (raw / UID / ID / CSN) coincida**; ya no da «verificado ✓» solo porque cuadre una etiqueta. Un clon con el
+  formato equivocado ahora se detecta como fallo.
+- **Tarjetas cifradas sin mentiras**: en MIFARE/iCLASS el panel avisa que **solo verifica la identidad (UID), no
+  los sectores**, y que la copia solo sirve si el volcado tenía **todas** las claves — pruébala en el lector. Se
+  muestra como aviso ámbar, no como éxito verde.
+- HID clones/emulates by its exact `raw` bitstream (format-safe), clone verification now requires the strong
+  identifier to read back identical, and encrypted-card clones are honestly marked identity-only. English mirrors.
+
 ## 0.18.0
 
 **Clonar y Limpiar que de verdad funcionan y te dicen qué pasó · Clone & Wipe that actually work and tell you why** (your report)

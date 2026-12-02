@@ -20,18 +20,21 @@ import re
 
 
 def _hid_sim(f):
-    if f.get("fc") and f.get("cn"):
-        return "lf hid sim -w %s --fc %s --cn %s" % (f.get("format", "H10301"), f["fc"], f["cn"])
+    # Prefer the raw bitstream: it reproduces the tag EXACTLY (right format + bit length), which is
+    # what a reader checks. Reconstructing from FC/CN assumes the format and silently breaks when the
+    # card isn't H10301 (a top cause of "it said OK but the reader rejected it").
     if f.get("raw"):
         return "lf hid sim -r %s" % f["raw"]
+    if f.get("fc") and f.get("cn"):
+        return "lf hid sim -w %s --fc %s --cn %s" % (f.get("format", "H10301"), f["fc"], f["cn"])
     return None
 
 
 def _hid_clone(f):
-    if f.get("fc") and f.get("cn"):
-        return "lf hid clone -w %s --fc %s --cn %s" % (f.get("format", "H10301"), f["fc"], f["cn"])
     if f.get("raw"):
         return "lf hid clone -r %s" % f["raw"]
+    if f.get("fc") and f.get("cn"):
+        return "lf hid clone -w %s --fc %s --cn %s" % (f.get("format", "H10301"), f["fc"], f["cn"])
     return None
 
 

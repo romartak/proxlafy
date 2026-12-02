@@ -868,20 +868,25 @@
     var cmd = res.command || "";
     var out = res.output || "";
     var vr = res.verified;
+    var scope = res.verify_scope;
+    var note = lang === "es" ? res.note_es : res.note_en;
     var head = (ok ? "✓ " : "✗ ") + T(titleKey) + (ok ? " · " + okMsg : "");
     var sub = "";
-    if (ok && vr === true) sub = T("verified_ok");
+    if (ok && vr === true) sub = scope === "identity" ? T("verified_id") : T("verified_ok");
     else if (vr === false) sub = T("verified_fail");
     else if (reason) sub = reason;
     else if (!ok) sub = j.error || T("err_generic");
-    var h = '<div class="cr-head ' + (ok && vr !== false ? "ok" : "err") + '">' + esc(head) + "</div>";
+    // A secure card whose sectors we can't confirm is a caution, not a clean green.
+    var caution = ok && (scope === "identity" || scope === "label");
+    var h = '<div class="cr-head ' + (ok && vr !== false ? (caution ? "warn" : "ok") : "err") + '">' + esc(head) + "</div>";
     if (sub) h += '<div class="cr-sub">' + esc(sub) + "</div>";
+    if (note) h += '<div class="cr-note">⚠ ' + esc(note) + "</div>";
     var det = "";
     if (cmd) det += '<div class="cr-cmd">pm3 » ' + esc(cmd) + "</div>";
     if (out) det += '<pre class="cr-out">' + esc(String(out).trim()) + "</pre>";
     if (det) h += '<details class="cr-det"><summary>' + T("cl_what_said") + "</summary>" + det + "</details>";
     box.innerHTML = h; box.hidden = false;
-    box.className = "clone-result " + (ok && vr !== false ? "ok" : "err");
+    box.className = "clone-result " + (!ok || vr === false ? "err" : (caution ? "warn" : "ok"));
   }
   function renderClone() {
     var mode = state.cloneMode;

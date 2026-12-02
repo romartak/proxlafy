@@ -34,8 +34,13 @@ check("every entry has notes", all(c.get("notes_en") and c.get("notes_es") for c
 
 e, f = catalog.classify("[+] HID H10301 26-bit; FC: 123 CN: 45678 (raw: 2004d1a35b)", "lf")
 check("classify HID", e and e["key"] == "hid_prox" and f["fc"] == "123")
-check("HID sim cmd", catalog.build_cmd("sim", e, f) == "lf hid sim -w H10301 --fc 123 --cn 45678")
-check("HID clone cmd", catalog.build_cmd("clone", e, f) == "lf hid clone -w H10301 --fc 123 --cn 45678")
+# With a raw bitstream present, HID clones/sims by raw (bit-exact, format-safe)
+check("HID sim cmd (raw)", catalog.build_cmd("sim", e, f) == "lf hid sim -r 2004D1A35B")
+check("HID clone cmd (raw)", catalog.build_cmd("clone", e, f) == "lf hid clone -r 2004D1A35B")
+# Without raw, it falls back to reconstructing from FC/CN + format
+_nf = {"format": "H10301", "fc": "123", "cn": "45678"}
+check("HID sim cmd (fc/cn)", catalog.build_cmd("sim", e, _nf) == "lf hid sim -w H10301 --fc 123 --cn 45678")
+check("HID clone cmd (fc/cn)", catalog.build_cmd("clone", e, _nf) == "lf hid clone -w H10301 --fc 123 --cn 45678")
 
 e, f = catalog.classify("[+] MIFARE Classic 1K\n[=] UID: 04 A3 2B 9C", "hf")
 check("classify MIFARE", e and e["key"] == "mifare_classic")
@@ -189,14 +194,22 @@ check("HF clone without dump → None", pm3live.build_clone(mf_card) is None)
 check("HF write without dump raises dump-needed", raises(lambda: pm3live.write_card(mf_card)))
 mf_card["data"]["_dump_file"] = "hf-mf-04A32B9C-dump.bin"
 check("HF clone with dump builds cload -f", "cload" in (pm3live.build_clone(mf_card) or "") and "hf-mf-04A32B9C-dump.bin" in pm3live.build_clone(mf_card))
-# LF clone still works straight from the ID (no dump needed)
-check("LF clone builds from id", pm3live.build_clone(card) == "lf hid clone -w H10301 --fc 123 --cn 45678")
+# LF clone still works straight from the card data (no dump needed); HID prefers raw when present
+check("LF HID clone builds (raw-exact)", pm3live.build_clone(card) == "lf hid clone -r 2004D1A35B")
 
 # demo write/wipe report command + reason keys
 wd = pm.write_card(card)
 check("write result has command", "command" in wd and "reason" in wd)
+check("LF write verify scope is full", wd.get("verify_scope") == "full")
 ww = pm.wipe("t5577")
 check("wipe result has command+reason", "command" in ww and "reason" in ww and ww["ok"])
+
+# secure (encrypted) clone is honest: identity-only verification + a caution note
+mf_secure = {"type": "MIFARE Classic", "key": "mifare_classic", "band": "hf",
+             "label": "UID 04A32B9C", "data": {"uid": "04A32B9C", "_dump_file": "hf-mf-X-dump.bin"}}
+wmf = pm.write_card(mf_secure)
+check("secure write verify scope = identity", wmf.get("verify_scope") == "identity")
+check("secure write carries caution note", bool(wmf.get("note_es")) and bool(wmf.get("note_en")))
 
 # classification accuracy: positive markers, not mere mentions (HID/iCLASS/MIFARE, AWID/T55x7)
 import catalog as _cat

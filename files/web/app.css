@@ -711,3 +711,8 @@ body { padding-bottom: calc(env(safe-area-inset-bottom) + 94px); }
 .clone-result .cr-det summary { font-size: .8rem; color: var(--muted); cursor: pointer; }
 .clone-result .cr-cmd { font-family: var(--mono); font-size: .76rem; color: var(--accent); margin: 8px 0 4px; word-break: break-all; }
 .clone-result .cr-out { font-family: var(--mono); font-size: .72rem; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; background: var(--bg-2); border-radius: 8px; padding: 8px 10px; margin: 0; }
+
+/* clone result: caution tone for identity-only (encrypted) verifications */
+.clone-result.warn { border-color: color-mix(in srgb, var(--secure) 50%, var(--line)); }
+.clone-result .cr-head.warn { color: var(--secure); }
+.clone-result .cr-note { margin-top: 8px; font-size: .82rem; color: var(--secure); background: color-mix(in srgb, var(--secure) 12%, transparent); border-radius: 8px; padding: 8px 10px; }
