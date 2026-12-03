@@ -47,9 +47,15 @@ _ERR_RE = re.compile(
     r"aborted|denied|missing|no\s+such\s+file|please\s+run|wrong\s+key|auth(?:entication)?\s+fail)\b",
     re.I)
 _OK_RE = {
-    "clone": re.compile(r"\b(done|written|wrote|cloned|clone\s+ok|success(?:fully)?|verified|verify\s+ok)\b", re.I),
+    "clone": re.compile(r"\b(done|written|wrote|cloned|clon(?:e|ing)\s+ok|success(?:fully)?|verified|verify\s+ok)\b", re.I),
     "wipe": re.compile(r"\b(done|wiped|cleared|erased|success(?:fully)?|written|wrote|blank)\b", re.I),
 }
+# A clone/wipe is only called FAILED on an unambiguous failure phrase — NOT on the noisy `[-]` markers
+# the client prints for ordinary sub-steps. This stops good clones from being reported as failures.
+_HARD_FAIL_RE = re.compile(
+    r"\b(error|fail(?:ed|ure)?|no\s+(?:tag|card|known|answer|response)\b|not\s+found|"
+    r"unknown\s+command|usage:|can'?t\b|cannot|timeout|timed\s+out|aborted|denied|"
+    r"wrong\s+key|auth(?:entication)?\s+fail|no\s+such\s+file)\b", re.I)
 # Dump file the Proxmark saved during a decode/dump — captured so a later clone can write it back.
 _DUMP_FILE_RE = re.compile(r"((?:hf|lf)[-\w]*?-dump\.(?:bin|eml|json)|\S+-dump\.(?:bin|eml|json))", re.I)
 _SAVED_RE = re.compile(r"[Ss]aved?.*?\bto\b.*?(\S+\.(?:bin|eml|json))")
@@ -66,10 +72,30 @@ def _first_err_line(out):
     return ((out or "").strip().splitlines() or [""])[-1][:200]
 
 
+def _first_hard_line(out):
+    """First line with an unambiguous failure phrase (for clone/wipe verdicts)."""
+    for ln in (out or "").splitlines():
+        if _HARD_FAIL_RE.search(ln):
+            return ln.strip()[:200]
+    return ((out or "").strip().splitlines() or [""])[-1][:200]
+
+
 def _judge(out, kind):
-    """Return (ok, reason). ok is True/False/None (None = unclear, caller should verify)."""
+    """Return (ok, reason). ok is True/False/None (None = unclear → informational only).
+
+    For clone/wipe a FAILURE is declared only on an unambiguous failure phrase
+    (``_HARD_FAIL_RE``), never on the noisy ``[-]``/``[!]`` markers the client
+    prints for ordinary sub-steps. This stops good clones from being reported as
+    failures. A success phrase wins over a hard-fail phrase (pm3 often prints a
+    benign "no known card" line and *then* "done")."""
     text = out or ""
     ok = _OK_RE[kind].search(text)
+    if kind in ("clone", "wipe"):
+        if ok:
+            return True, ""
+        if _HARD_FAIL_RE.search(text):
+            return False, _first_hard_line(text)
+        return None, ""
     err = _ERR_RE.search(text)
     if ok and not err:
         return True, ""
@@ -526,60 +552,87 @@ class PM3:
         cmd = self.build_clone(card)
         if not cmd:
             raise RuntimeError("escritura no soportada para · write unsupported for: %s" % card.get("type"))
+        secure = bool(catalog.CATALOG_BY_KEY.get(key, {}).get("secure"))
         if self.demo:
-            secure = bool(catalog.CATALOG_BY_KEY.get(key, {}).get("secure"))
+            d = card.get("data", {})
+            compare = [{"field": k, "orig": d[k], "read": d[k], "match": True}
+                       for k in ("raw", "id", "uid", "csn", "idm", "fc", "cn") if d.get(k)]
             result = {"ok": True, "command": cmd, "output": "demo: escrito · written", "reason": "",
                       "verified": True, "verify_label": card.get("label"),
-                      "verify_scope": "identity" if secure else "full"}
+                      "verify_scope": "identity" if secure else "full", "compare": compare}
             if secure:
-                result["note_es"] = ("Se verificó la identidad (UID), no los sectores. En tarjetas cifradas la copia "
-                                     "solo sirve si el volcado tenía TODAS las claves — pruébala en el lector.")
-                result["note_en"] = ("Identity (UID) verified, not the sectors. On encrypted cards the clone only "
-                                     "works if the dump had ALL keys — test it on the real reader.")
+                self._add_secure_note(result)
             return result
         out = self.run(cmd, timeout=90)
         ok, reason = _judge(out, "clone")
-        secure = bool(catalog.CATALOG_BY_KEY.get(key, {}).get("secure"))
-        result = {"ok": bool(ok), "command": cmd, "output": out[-2000:], "reason": reason}
-        # Verify by reading the freshly-written card back and comparing its STRONG identifier
-        # (raw / id / uid / csn). We don't accept a mere label match — that's how a wrong-format
-        # clone used to read back as "OK" when the reader would actually reject it.
-        if verify and ok is not False:
-            try:
-                check = self.read(card.get("band", "auto"))
-                orig = card.get("data", {})
-                chk = (check or {}).get("data", {})
-                strong = [k for k in ("raw", "id", "uid", "csn", "idm") if orig.get(k)]
-                if strong:
-                    match = bool(check) and any(_norm(orig[k]) == _norm(chk.get(k)) for k in strong)
-                    scope = "identity" if secure else "full"
-                else:
-                    match = bool(check) and bool(check.get("label")) and check.get("label") == card.get("label")
-                    scope = "label"
-                result["verified"] = bool(match)
-                result["verify_label"] = (check or {}).get("label")
-                result["verify_scope"] = scope
-                if secure and match:
-                    # UID matched, but a reader checks sector data, which depends on a COMPLETE dump.
-                    result["note_es"] = ("Se verificó la identidad (UID), no los sectores. En tarjetas cifradas la "
-                                         "copia solo sirve si el volcado tenía TODAS las claves — pruébala en el lector.")
-                    result["note_en"] = ("Identity (UID) verified, not the sectors. On encrypted cards the clone only "
-                                         "works if the dump had ALL keys — test it on the real reader.")
-                if ok is None:
-                    result["ok"] = bool(match)
-                    if not match and not reason:
-                        result["reason"] = ("la tarjeta escrita no coincide al releer · "
-                                            "written card didn't match on re-read")
-            except Exception:  # noqa: BLE001
-                result["verified"] = None
-                if ok is None:
-                    result["ok"] = False
-                    result["reason"] = result.get("reason") or \
-                        "no se pudo releer para verificar · couldn't re-read to verify"
-        elif ok is None:
+        # The verdict follows what the Proxmark SAID. A clone is reported FAILED only when the
+        # client printed an unambiguous failure; otherwise the write is treated as done. The
+        # re-read below is shown as INFORMATION (original vs. read-back) and never turns a
+        # successful write into a failure — a fuzzy re-read was the old source of false "no sirve".
+        result = {"ok": (ok is not False), "command": cmd, "output": out[-2000:], "reason": reason}
+        if ok is False:
             result["ok"] = False
-            result["reason"] = reason or "resultado no confirmado · outcome not confirmed"
+        # Build an informative original-vs-read-back comparison so the user can SEE if data matches.
+        if verify:
+            compare, verified, vlabel, scope = self._compare_readback(card)
+            result["compare"] = compare
+            result["verified"] = verified          # True / False / None (couldn't confirm)
+            result["verify_label"] = vlabel
+            result["verify_scope"] = scope
+            if secure and verified:
+                self._add_secure_note(result)
+            # Honest note when the write looked OK but the re-read couldn't confirm it.
+            if result["ok"] and verified is False:
+                result["note_es"] = ("El Proxmark no marcó error al escribir, pero al releer la tarjeta los datos "
+                                     "NO coinciden. Revisa el blanco (¿es del tipo correcto?) y prueba en el lector.")
+                result["note_en"] = ("The Proxmark reported no write error, but the re-read data does NOT match. "
+                                     "Check the blank (right type?) and test it on the reader.")
+            elif result["ok"] and verified is None and not result.get("note_es"):
+                result["note_es"] = ("Escrito. No se pudo releer para comparar automáticamente — "
+                                     "pruébala en el lector para confirmar.")
+                result["note_en"] = ("Written. Couldn't re-read to auto-compare — test it on the reader to confirm.")
+        else:
+            result["compare"] = []
+            result["verified"] = None
+            result["verify_scope"] = "none"
         return result
+
+    def _add_secure_note(self, result):
+        result["note_es"] = ("Se verificó la identidad (UID), no los sectores. En tarjetas cifradas la copia "
+                             "solo sirve si el volcado tenía TODAS las claves — pruébala en el lector.")
+        result["note_en"] = ("Identity (UID) verified, not the sectors. On encrypted cards the clone only "
+                             "works if the dump had ALL keys — test it on the real reader.")
+
+    def _compare_readback(self, card):
+        """Re-read the just-written card and return (compare, verified, label, scope).
+
+        ``compare`` is a list of {field, orig, read, match} rows — information only.
+        ``verified`` is True (a strong identifier matched), False (strong fields read but
+        none matched) or None (nothing readable → couldn't confirm). This NEVER fails a clone;
+        it only tells the user whether the data looks equal."""
+        try:
+            check = self.read(card.get("band", "auto"))
+        except Exception:  # noqa: BLE001
+            return [], None, None, "identity"
+        orig = card.get("data", {}) or {}
+        chk = (check or {}).get("data", {}) or {}
+        secure = bool(catalog.CATALOG_BY_KEY.get(card.get("key"), {}).get("secure"))
+        strong = [k for k in ("raw", "id", "uid", "csn", "idm") if orig.get(k)]
+        show = strong + [k for k in ("fc", "cn") if orig.get(k)]
+        compare = []
+        for k in show:
+            o, r = orig.get(k), chk.get(k)
+            compare.append({"field": k, "orig": o, "read": r,
+                            "match": bool(o and r and _norm(o) == _norm(r))})
+        if not check:
+            return compare, None, None, ("identity" if secure else ("full" if strong else "label"))
+        if strong:
+            verified = any(_norm(orig[k]) == _norm(chk.get(k)) for k in strong)
+            scope = "identity" if secure else "full"
+        else:
+            verified = bool(check.get("label")) and check.get("label") == card.get("label")
+            scope = "label"
+        return compare, bool(verified), check.get("label"), scope
 
     # ================================================================ wipe a physical blank
     _WIPE = {

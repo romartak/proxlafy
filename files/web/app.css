@@ -716,3 +716,9 @@ body { padding-bottom: calc(env(safe-area-inset-bottom) + 94px); }
 .clone-result.warn { border-color: color-mix(in srgb, var(--secure) 50%, var(--line)); }
 .clone-result .cr-head.warn { color: var(--secure); }
 .clone-result .cr-note { margin-top: 8px; font-size: .82rem; color: var(--secure); background: color-mix(in srgb, var(--secure) 12%, transparent); border-radius: 8px; padding: 8px 10px; }
+.clone-result .cr-cmp-t { margin-top: 10px; font-size: .8rem; font-weight: 600; color: var(--muted); }
+.clone-result table.cr-cmp { width: 100%; border-collapse: collapse; margin-top: 4px; font-family: var(--mono); font-size: .74rem; }
+.clone-result table.cr-cmp th { text-align: left; font-weight: 600; color: var(--muted); padding: 3px 6px; border-bottom: 1px solid var(--line); }
+.clone-result table.cr-cmp td { padding: 3px 6px; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); word-break: break-all; vertical-align: top; }
+.clone-result table.cr-cmp tr.nm td { color: var(--danger); }
+.clone-result table.cr-cmp .cmp-ok { color: var(--ok); font-weight: 700; } .clone-result table.cr-cmp .cmp-no { color: var(--danger); font-weight: 700; }

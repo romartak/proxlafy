@@ -144,6 +144,9 @@ check("timed emit auto-stopped", pm.status()["simulating"] is None)
 
 wres = pm.write_card(card)
 check("write auto-verified", wres.get("verified") is True)
+check("write includes data comparison", isinstance(wres.get("compare"), list) and len(wres["compare"]) >= 1)
+check("comparison rows have field/orig/read/match", all(
+    set(("field", "orig", "read", "match")) <= set(r) for r in wres["compare"]))
 
 # ---- repeatable emission (emit many times) ---------------------------------
 pm.stop_sim()
@@ -179,6 +182,10 @@ check("judge clone failure", _pm3mod._judge("[-] Error: no card found", "clone")
 check("judge clone unclear", _pm3mod._judge("[=] reading...", "clone")[0] is None)
 check("judge wipe success", _pm3mod._judge("[+] wiped OK", "wipe")[0] is True)
 check("judge failure reason text", bool(_pm3mod._judge("[-] timeout while writing", "clone")[1]))
+# noisy `[-]` sub-step markers must NOT be read as a clone failure (source of false "no sirve")
+check("judge clone ignores noisy [-] markers",
+      _pm3mod._judge("[-] trying key A\n[-] trying key B\n[+] Done! cloned", "clone")[0] is True)
+check("judge clone unclear on bare [-] step", _pm3mod._judge("[-] searching for tag", "clone")[0] is None)
 check("find dump file json", _pm3mod._find_dump_file("[+] Saved to json file hf-mf-04A32B9C-dump.json") == "hf-mf-04A32B9C-dump.json")
 check("find dump file bin", _pm3mod._find_dump_file("saved 1024 bytes to binary file hf-mf-DEAD-dump.bin") == "hf-mf-DEAD-dump.bin")
 check("find dump file none", _pm3mod._find_dump_file("nothing here") is None)

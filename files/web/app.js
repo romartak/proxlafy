@@ -388,9 +388,16 @@
       if (!confirm(T("confirm_del"))) return;
       api("/api/cards/" + card.id, { method: "DELETE" }).then(function () { closeSheet(); refreshCards(); });
     } else if (a === "runflow") {
+      // Run the pending PREP step (recover keys / dump) and stay on the card so the user
+      // decides Emit vs Clone themselves. The workflow no longer auto-jumps into emit.
       var mods = card.modules || [];
       var needsDecode = mods.some(function (m) { return m.key === "decode" && m.status === "ready"; });
-      var finish = function (c) { var em = (c.caps || {}).emulable; doAction(em ? "emit" : "write", c, ctx); };
+      var finish = function (c) {
+        toast(T("flow_ready") + " ✓", "ok");
+        if (typeof SESSION !== "undefined" && c) SESSION.update(c);
+        if (ctx === "sheet") openSheet(c); else if (ctx === "scan") renderScan(c); else renderRead(c);
+        refreshCards();
+      };
       if (needsDecode) {
         toast(T("decoding"));
         var durl = card.id ? "/api/cards/" + card.id + "/decode" : "/api/decode";
@@ -881,6 +888,20 @@
     var h = '<div class="cr-head ' + (ok && vr !== false ? (caution ? "warn" : "ok") : "err") + '">' + esc(head) + "</div>";
     if (sub) h += '<div class="cr-sub">' + esc(sub) + "</div>";
     if (note) h += '<div class="cr-note">⚠ ' + esc(note) + "</div>";
+    // Original-vs-read-back table so the user can SEE whether the data is equal.
+    var cmp = res.compare;
+    if (cmp && cmp.length) {
+      h += '<div class="cr-cmp-t">' + esc(T("cl_cmp_title")) + "</div>";
+      h += '<table class="cr-cmp"><thead><tr><th>' + esc(T("cl_cmp_field")) + "</th><th>" +
+           esc(T("cl_cmp_orig")) + "</th><th>" + esc(T("cl_cmp_read")) + "</th><th></th></tr></thead><tbody>";
+      cmp.forEach(function (row) {
+        var mk = row.match ? '<span class="cmp-ok">✓</span>' : '<span class="cmp-no">✗</span>';
+        var rd = (row.read === null || row.read === undefined || row.read === "") ? "—" : row.read;
+        h += '<tr class="' + (row.match ? "m" : "nm") + '"><td>' + esc(row.field) + "</td><td>" +
+             esc(String(row.orig)) + "</td><td>" + esc(String(rd)) + "</td><td>" + mk + "</td></tr>";
+      });
+      h += "</tbody></table>";
+    }
     var det = "";
     if (cmd) det += '<div class="cr-cmd">pm3 » ' + esc(cmd) + "</div>";
     if (out) det += '<pre class="cr-out">' + esc(String(out).trim()) + "</pre>";
