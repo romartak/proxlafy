@@ -838,7 +838,9 @@
       var w = cloneBtn("⎘ " + T("cl_do_clone"), "btn-primary");
       w.onclick = function () {
         if (!confirm(T("write_confirm"))) return;
-        runBtn(w, T("cloning"), api("/api/clone", { method: "POST", body: { id: c.id } })).then(function (j) {
+        var wipeFirst = !!($id("clone-wipefirst") && $id("clone-wipefirst").checked);
+        var body = { id: c.id, wipe_first: wipeFirst };
+        runBtn(w, T("cloning"), api("/api/clone", { method: "POST", body: body })).then(function (j) {
           var vr = j.result && j.result.verified;
           var msg = !j.ok ? (j.error || T("err_generic")) : (vr === true ? T("verified_ok") : (vr === false ? T("verified_fail") : "OK ✓"));
           toast(msg, (j.ok && vr !== false) ? "ok" : "err");
@@ -877,15 +879,22 @@
     var vr = res.verified;
     var scope = res.verify_scope;
     var note = lang === "es" ? res.note_es : res.note_en;
-    var head = (ok ? "✓ " : "✗ ") + T(titleKey) + (ok ? " · " + okMsg : "");
+    // Honest three states: confirmed (✓ green), failed/mismatch (✗ red), unconfirmed (⚠ amber).
+    var confirmed = ok && vr === true;
+    var failed = !ok || vr === false;
+    var unconfirmed = ok && !confirmed && !failed;       // write ran, but couldn't confirm on the card
+    var mark = confirmed ? "✓ " : (failed ? "✗ " : "⚠ ");
+    var head = mark + T(titleKey) + (confirmed ? " · " + okMsg : "");
     var sub = "";
-    if (ok && vr === true) sub = scope === "identity" ? T("verified_id") : T("verified_ok");
+    if (confirmed) sub = scope === "identity" ? T("verified_id") : T("verified_ok");
     else if (vr === false) sub = T("verified_fail");
+    else if (unconfirmed) sub = T("verified_unsure");
     else if (reason) sub = reason;
     else if (!ok) sub = j.error || T("err_generic");
-    // A secure card whose sectors we can't confirm is a caution, not a clean green.
-    var caution = ok && (scope === "identity" || scope === "label");
-    var h = '<div class="cr-head ' + (ok && vr !== false ? (caution ? "warn" : "ok") : "err") + '">' + esc(head) + "</div>";
+    // A secure card (identity-only) or an unconfirmed write is a caution, not a clean green.
+    var caution = ok && (scope === "identity" || scope === "label" || unconfirmed);
+    var cls = failed ? "err" : (caution ? "warn" : "ok");
+    var h = '<div class="cr-head ' + cls + '">' + esc(head) + "</div>";
     if (sub) h += '<div class="cr-sub">' + esc(sub) + "</div>";
     if (note) h += '<div class="cr-note">⚠ ' + esc(note) + "</div>";
     // Original-vs-read-back table so the user can SEE whether the data is equal.
@@ -902,12 +911,35 @@
       });
       h += "</tbody></table>";
     }
+    // Per-attempt confirmation log (the self-checking clone engine).
+    var steps = res.steps || [];
+    var flow = res.flow || [];
+    if ((steps && steps.length) || (flow && flow.length)) {
+      h += '<div class="cr-steps">';
+      flow.forEach(function (f) {
+        if (f.stage === "wipe") {
+          h += '<div class="cr-step ' + (f.ok ? "s-ok" : "s-no") + '">' + (f.ok ? "✓" : "✗") +
+               " " + esc(T("cl_step_wipe")) + "</div>";
+        }
+      });
+      steps.forEach(function (s) {
+        var good = s.verified === true;
+        var cls = good ? "s-ok" : (s.judge === "fail" ? "s-no" : "s-warn");
+        var mk = good ? "✓" : (s.judge === "fail" ? "✗" : "…");
+        var what = good ? T("cl_step_confirmed")
+                 : (s.judge === "fail" ? (s.reason || T("cl_step_wrote_err"))
+                 : (s.detected ? T("cl_step_mismatch") : T("cl_step_blank")));
+        h += '<div class="cr-step ' + cls + '">' + mk + " " +
+             esc(T("cl_step_try") + " " + s.attempt + ": " + what) + "</div>";
+      });
+      h += "</div>";
+    }
     var det = "";
     if (cmd) det += '<div class="cr-cmd">pm3 » ' + esc(cmd) + "</div>";
     if (out) det += '<pre class="cr-out">' + esc(String(out).trim()) + "</pre>";
     if (det) h += '<details class="cr-det"><summary>' + T("cl_what_said") + "</summary>" + det + "</details>";
     box.innerHTML = h; box.hidden = false;
-    box.className = "clone-result " + (!ok || vr === false ? "err" : (caution ? "warn" : "ok"));
+    box.className = "clone-result " + cls;
   }
   function renderClone() {
     var mode = state.cloneMode;
@@ -916,6 +948,7 @@
         list = $id("clone-list"), empty = $id("clone-empty");
     if (!list) return;
     wipeCard.hidden = mode !== "wipe";
+    var wf = $id("clone-wipefirst-card"); if (wf) wf.hidden = mode !== "clone";
     if (mode === "wipe") loadWipe();
     hint.textContent = T("cl_hint_" + mode);
     title.textContent = T(mode === "copy" ? "cl_copy_lib" : (mode === "wipe" ? "cl_del_lib" : "cl_from_lib"));

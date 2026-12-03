@@ -722,3 +722,8 @@ body { padding-bottom: calc(env(safe-area-inset-bottom) + 94px); }
 .clone-result table.cr-cmp td { padding: 3px 6px; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); word-break: break-all; vertical-align: top; }
 .clone-result table.cr-cmp tr.nm td { color: var(--danger); }
 .clone-result table.cr-cmp .cmp-ok { color: var(--ok); font-weight: 700; } .clone-result table.cr-cmp .cmp-no { color: var(--danger); font-weight: 700; }
+.clone-result .cr-steps { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.clone-result .cr-step { font-size: .78rem; padding: 4px 8px; border-radius: 7px; background: var(--bg-2); }
+.clone-result .cr-step.s-ok { color: var(--ok); } .clone-result .cr-step.s-no { color: var(--danger); } .clone-result .cr-step.s-warn { color: var(--secure); }
+.wipe-first { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; font-size: .86rem; color: var(--fg); cursor: pointer; }
+.wipe-first input { width: 18px; height: 18px; accent-color: var(--accent); }

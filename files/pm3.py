@@ -542,7 +542,15 @@ class PM3:
         return self._active
 
     # ================================================================ write / clone to blank
-    def write_card(self, card, verify=True):
+    _CLONE_ATTEMPTS = 3   # a single T5577 write often doesn't "take"; retry until the card confirms it
+
+    def write_card(self, card, verify=True, attempts=None):
+        """Clone a card onto a physical blank and CONFIRM it landed by reading the blank back.
+
+        A single write to a T5577/EM4305 frequently does not stick (coupling, config block),
+        which is why a wiped card reads back empty. So we write, re-read the BLANK, and if the
+        identity isn't on it yet we retry the write (up to ``attempts``). Returns a verdict plus
+        a per-attempt log so the panel can show exactly what happened on each try."""
         key = card.get("key")
         # HF clones need the card's memory dumped to a file first.
         if key in self._NEEDS_DUMP and not (card.get("data") or {}).get("_dump_file"):
@@ -553,48 +561,86 @@ class PM3:
         if not cmd:
             raise RuntimeError("escritura no soportada para · write unsupported for: %s" % card.get("type"))
         secure = bool(catalog.CATALOG_BY_KEY.get(key, {}).get("secure"))
+        tries = max(1, int(attempts if attempts is not None else self._CLONE_ATTEMPTS)) if verify else 1
+
         if self.demo:
             d = card.get("data", {})
             compare = [{"field": k, "orig": d[k], "read": d[k], "match": True}
                        for k in ("raw", "id", "uid", "csn", "idm", "fc", "cn") if d.get(k)]
-            result = {"ok": True, "command": cmd, "output": "demo: escrito · written", "reason": "",
-                      "verified": True, "verify_label": card.get("label"),
-                      "verify_scope": "identity" if secure else "full", "compare": compare}
+            result = {"ok": True, "command": cmd, "output": "demo: escrito y confirmado · written & confirmed",
+                      "reason": "", "verified": True, "verify_label": card.get("label"),
+                      "verify_scope": "identity" if secure else "full", "compare": compare,
+                      "attempts_made": 1,
+                      "steps": [{"attempt": 1, "command": cmd, "judge": "ok",
+                                 "detected": True, "read_label": card.get("label"), "verified": True}]}
             if secure:
                 self._add_secure_note(result)
             return result
-        out = self.run(cmd, timeout=90)
-        ok, reason = _judge(out, "clone")
-        # The verdict follows what the Proxmark SAID. A clone is reported FAILED only when the
-        # client printed an unambiguous failure; otherwise the write is treated as done. The
-        # re-read below is shown as INFORMATION (original vs. read-back) and never turns a
-        # successful write into a failure — a fuzzy re-read was the old source of false "no sirve".
-        result = {"ok": (ok is not False), "command": cmd, "output": out[-2000:], "reason": reason}
-        if ok is False:
-            result["ok"] = False
-        # Build an informative original-vs-read-back comparison so the user can SEE if data matches.
-        if verify:
+
+        # A running emulation would make the write a no-op (device busy) — stop it first.
+        if self._sim_running:
+            try:
+                self.stop_sim()
+            except Exception:  # noqa: BLE001
+                pass
+
+        steps = []
+        last_out = ""
+        compare, verified, vlabel, scope = [], None, None, ("identity" if secure else "full")
+        for i in range(1, tries + 1):
+            out = self.run(cmd, timeout=90)
+            last_out = out
+            ok, reason = _judge(out, "clone")
+            step = {"attempt": i, "command": cmd,
+                    "judge": ("fail" if ok is False else ("ok" if ok else "unclear")),
+                    "reason": reason}
+            if ok is False:
+                # Unambiguous write error from the client — stop, report the failure honestly.
+                step["detected"] = None
+                steps.append(step)
+                result = {"ok": False, "command": cmd, "output": out[-2000:], "reason": reason,
+                          "compare": [], "verified": None, "verify_scope": scope,
+                          "verify_label": None, "attempts_made": i, "steps": steps}
+                return result
+            if not verify:
+                steps.append(step)
+                return {"ok": True, "command": cmd, "output": out[-2000:], "reason": reason,
+                        "compare": [], "verified": None, "verify_scope": "none",
+                        "verify_label": None, "attempts_made": i, "steps": steps}
+            # Read the BLANK back and see whether the identity is actually on it now.
             compare, verified, vlabel, scope = self._compare_readback(card)
-            result["compare"] = compare
-            result["verified"] = verified          # True / False / None (couldn't confirm)
-            result["verify_label"] = vlabel
-            result["verify_scope"] = scope
-            if secure and verified:
-                self._add_secure_note(result)
-            # Honest note when the write looked OK but the re-read couldn't confirm it.
-            if result["ok"] and verified is False:
-                result["note_es"] = ("El Proxmark no marcó error al escribir, pero al releer la tarjeta los datos "
-                                     "NO coinciden. Revisa el blanco (¿es del tipo correcto?) y prueba en el lector.")
-                result["note_en"] = ("The Proxmark reported no write error, but the re-read data does NOT match. "
-                                     "Check the blank (right type?) and test it on the reader.")
-            elif result["ok"] and verified is None and not result.get("note_es"):
-                result["note_es"] = ("Escrito. No se pudo releer para comparar automáticamente — "
-                                     "pruébala en el lector para confirmar.")
-                result["note_en"] = ("Written. Couldn't re-read to auto-compare — test it on the reader to confirm.")
-        else:
-            result["compare"] = []
-            result["verified"] = None
-            result["verify_scope"] = "none"
+            step["detected"] = vlabel is not None
+            step["read_label"] = vlabel
+            step["verified"] = verified
+            steps.append(step)
+            if verified:
+                break
+            # Not confirmed (blank or mismatch): settle briefly and retry the write.
+            if i < tries:
+                try:
+                    time.sleep(0.4)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        result = {"ok": True, "command": cmd, "output": last_out[-2000:], "reason": "",
+                  "compare": compare, "verified": verified, "verify_label": vlabel,
+                  "verify_scope": scope, "attempts_made": len(steps), "steps": steps}
+        if secure and verified:
+            self._add_secure_note(result)
+        if verified is False:
+            result["note_es"] = ("Tras %d intento(s) de escritura, al releer la tarjeta los datos NO coinciden. "
+                                 "El blanco puede no ser del tipo correcto (p. ej. no es T5577), estar protegido "
+                                 "con contraseña, o estar mal colocado. Límpialo y vuelve a intentarlo." % len(steps))
+            result["note_en"] = ("After %d write attempt(s), the re-read data does NOT match. The blank may be the "
+                                 "wrong type (e.g. not a T5577), password-protected, or badly positioned. "
+                                 "Wipe it and try again." % len(steps))
+        elif verified is None:
+            result["note_es"] = ("Tras %d intento(s), la tarjeta sigue leyéndose VACÍA. No se detecta nada en el "
+                                 "blanco. Recoloca la tarjeta en el centro de la antena, comprueba que es un T5577/"
+                                 "EM4305 regrabable, límpiala y reintenta." % len(steps))
+            result["note_en"] = ("After %d attempt(s), the card still reads EMPTY — nothing detected on the blank. "
+                                 "Recenter it on the antenna, confirm it's a rewritable T5577/EM4305, wipe and "
+                                 "retry." % len(steps))
         return result
 
     def _add_secure_note(self, result):
@@ -666,6 +712,35 @@ class PM3:
     @classmethod
     def wipe_kinds(cls):
         return [{"kind": k, "label": cls._WIPE_LABEL[k], "command": cls._WIPE[k]} for k in cls._WIPE]
+
+    def _default_blank(self, card):
+        """Pick the blank-wipe kind that matches a card's band (LF→t5577, HF→mifare)."""
+        return "t5577" if card.get("band") == "lf" else "mifare"
+
+    def clone_workflow(self, card, wipe_first=False, blank=None, attempts=None):
+        """Guided end-to-end clone: (optionally) wipe the blank, then clone WITH read-back
+        confirmation and retries. Returns a single result carrying both stages so the panel can
+        show the whole flow and a final verdict."""
+        flow = []
+        if wipe_first:
+            kind = blank or self._default_blank(card)
+            try:
+                wres = self.wipe(kind)
+            except Exception as e:  # noqa: BLE001
+                wres = {"ok": False, "kind": kind, "reason": str(e), "command": self._WIPE.get(kind, "")}
+            flow.append({"stage": "wipe", "ok": bool(wres.get("ok")), "kind": kind,
+                         "command": wres.get("command"), "reason": wres.get("reason")})
+            if not wres.get("ok"):
+                return {"ok": False, "command": wres.get("command"), "reason": wres.get("reason")
+                        or "no se pudo limpiar el blanco · couldn't wipe the blank",
+                        "compare": [], "verified": None, "verify_scope": "none",
+                        "verify_label": None, "attempts_made": 0, "steps": [], "flow": flow,
+                        "stage_failed": "wipe"}
+        res = self.write_card(card, verify=True, attempts=attempts)
+        flow.append({"stage": "clone", "ok": bool(res.get("ok")),
+                     "verified": res.get("verified"), "attempts": res.get("attempts_made")})
+        res["flow"] = flow
+        return res
 
     # ================================================================ device / antenna
     def device_status(self):

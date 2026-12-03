@@ -147,6 +147,16 @@ check("write auto-verified", wres.get("verified") is True)
 check("write includes data comparison", isinstance(wres.get("compare"), list) and len(wres["compare"]) >= 1)
 check("comparison rows have field/orig/read/match", all(
     set(("field", "orig", "read", "match")) <= set(r) for r in wres["compare"]))
+# self-verifying clone engine: per-attempt log + attempt count
+check("write reports attempts_made", isinstance(wres.get("attempts_made"), int) and wres["attempts_made"] >= 1)
+check("write has per-attempt steps", isinstance(wres.get("steps"), list) and len(wres["steps"]) >= 1)
+check("step carries attempt/judge/verified", set(("attempt", "judge", "verified")) <= set(wres["steps"][0]))
+# combined workflow: wipe then clone, both stages recorded
+flow_res = pm.clone_workflow(card, wipe_first=True)
+check("workflow ok", flow_res.get("ok") is True)
+check("workflow records wipe+clone stages", [s["stage"] for s in flow_res.get("flow", [])] == ["wipe", "clone"])
+check("workflow clone verified", flow_res.get("verified") is True)
+check("workflow picks LF blank = t5577", pm._default_blank(card) == "t5577")
 
 # ---- repeatable emission (emit many times) ---------------------------------
 pm.stop_sim()

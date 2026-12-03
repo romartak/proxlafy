@@ -574,14 +574,20 @@ class Handler(BaseHTTPRequestHandler):
             card = self.app.lib.get(body["id"]) if body.get("id") else (body.get("card") or {})
             if not card or not card.get("key"):
                 return self._send_json({"ok": False, "error": "sin datos · no card data"}, 400)
-            self.app.log.add("Clonando a tarjeta física · cloning to blank: %s" % card.get("label"))
+            wipe_first = bool(body.get("wipe_first"))
+            blank = body.get("blank") or None
+            self.app.log.add("Clonando a tarjeta física · cloning to blank: %s%s"
+                             % (card.get("label"), " (+limpiar · +wipe)" if wipe_first else ""))
             try:
-                res = self.app.pm.write_card(card)
+                res = self.app.pm.clone_workflow(card, wipe_first=wipe_first, blank=blank)
             except Exception as e:  # noqa: BLE001
                 self.app.log.add("Clonado falló · clone failed: %s" % e, "err")
                 return self._send_json({"ok": False, "error": str(e)}, 400)
-            self.app.log.add("Clonado · clone: %s" % ("OK" if res["ok"] else "falló · failed"),
-                             "ok" if res["ok"] else "err")
+            v = res.get("verified")
+            self.app.log.add("Clonado · clone: %s" % (
+                "confirmado · confirmed" if (res["ok"] and v) else
+                ("escrito, sin confirmar · written, unconfirmed" if res["ok"] else "falló · failed")),
+                "ok" if (res["ok"] and v is not False) else "err")
             return self._send_json({"ok": res["ok"], "result": res})
 
         m = re.match(r"^/api/cards/([^/]+)/copy$", path)
